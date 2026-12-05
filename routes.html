@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Walk Forecast: campus routes</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; }
+  header { padding: 10px 14px; }
+  label { margin-right: 14px; }
+  #temp { width: 80px; }
+  #status { white-space: pre-line; margin: 8px 0 0; }
+  #map { flex: 1; }
+</style>
+</head>
+<body>
+<header>
+  <a href="index.html">Back to forecast</a>
+  <h2>Campus comfort routes</h2>
+  <label>Leaving <input type="datetime-local" id="when"></label>
+  <label>Feels like (°F) <input type="number" id="temp" placeholder="auto"></label>
+  <p id="status"></p>
+  <p id="personal"></p>
+  <small>Shade is estimated from buildings only (no trees or hills). Crossing waits are not in walk times. Check routes before relying on them.</small>
+</header>
+<div id="map"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script src="router.js"></script>
+<script src="preference-model.js"></script>
+<script src="routes.js"></script>
+</body>
+</html>

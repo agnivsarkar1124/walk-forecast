@@ -901,6 +901,15 @@ const PERSONAL_NET_EPOCHS = 3000;
 const PERSONAL_NET_LR = 0.1;
 const PERSONAL_NET_MIN_RATINGS = 3;
 const PERSONAL_NET_RESTARTS = 12; // train this many times from different random inits, keep the best
+const PERSONAL_NET_L2 = 0.001; // weight decay strength (biases are not penalized)
+
+// Weak starting assumption: comfort drops at very hot and very cold. The network
+// learns a correction on top of this curve (in pre-sigmoid units).
+const PRIOR_CENTER_F = 68;
+const PRIOR_WIDTH_F = 30;
+function priorLogit(feelsLike) {
+  return 1 - ((feelsLike - PRIOR_CENTER_F) / PRIOR_WIDTH_F) ** 2;
+}
 
 // Each feature gets its own min/max (padded) from the observed ratings, since
 // temp/humidity/wind/precip are on completely different scales and all need
@@ -923,13 +932,13 @@ function normalizeFeatures(item, ranges) {
   });
 }
 
-function forwardPass(net, x) {
+function forwardPass(net, x, prior) {
   const h = net.W1.map((weights, j) => Math.tanh(weights.reduce((sum, w, k) => sum + w * x[k], 0) + net.b1[j]));
-  const outRaw = h.reduce((sum, hv, j) => sum + hv * net.W2[j], 0) + net.b2;
+  const outRaw = h.reduce((sum, hv, j) => sum + hv * net.W2[j], 0) + net.b2 + prior;
   return 1 / (1 + Math.exp(-outRaw)); // sigmoid, in [0, 1]
 }
 
-function trainPersonalNetOnce(X, Y, numFeatures) {
+function trainPersonalNetOnce(X, Y, P, numFeatures) {
   let W1 = Array.from({ length: PERSONAL_NET_HIDDEN }, () => Array.from({ length: numFeatures }, () => (Math.random() * 2 - 1) * 0.5));
   let b1 = Array.from({ length: PERSONAL_NET_HIDDEN }, () => 0);
   let W2 = Array.from({ length: PERSONAL_NET_HIDDEN }, () => (Math.random() * 2 - 1) * 0.5);
@@ -946,7 +955,7 @@ function trainPersonalNetOnce(X, Y, numFeatures) {
       // forward pass
       const hRaw = W1.map((weights, j) => weights.reduce((sum, w, k) => sum + w * x[k], 0) + b1[j]);
       const h = hRaw.map(v => Math.tanh(v));
-      const outRaw = h.reduce((sum, hv, j) => sum + hv * W2[j], 0) + b2;
+      const outRaw = h.reduce((sum, hv, j) => sum + hv * W2[j], 0) + b2 + P[i];
       const yPred = 1 / (1 + Math.exp(-outRaw));
 
       // backward pass (MSE loss)
@@ -962,9 +971,9 @@ function trainPersonalNetOnce(X, Y, numFeatures) {
 
     const m = X.length;
     for (let j = 0; j < PERSONAL_NET_HIDDEN; j++) {
-      for (let k = 0; k < numFeatures; k++) W1[j][k] -= PERSONAL_NET_LR * gW1[j][k] / m;
+      for (let k = 0; k < numFeatures; k++) W1[j][k] -= PERSONAL_NET_LR * (gW1[j][k] / m + 2 * PERSONAL_NET_L2 * W1[j][k]);
       b1[j] -= PERSONAL_NET_LR * gb1[j] / m;
-      W2[j] -= PERSONAL_NET_LR * gW2[j] / m;
+      W2[j] -= PERSONAL_NET_LR * (gW2[j] / m + 2 * PERSONAL_NET_L2 * W2[j]);
     }
     b2 -= PERSONAL_NET_LR * gb2 / m;
   }
@@ -972,10 +981,12 @@ function trainPersonalNetOnce(X, Y, numFeatures) {
   return { W1, b1, W2, b2 };
 }
 
-function trainingLoss(net, X, Y) {
+// Same objective gradient descent minimizes: error plus L2 penalty.
+function trainingLoss(net, X, Y, P) {
   let total = 0;
-  for (let i = 0; i < X.length; i++) total += (forwardPass(net, X[i]) - Y[i]) ** 2;
-  return total / X.length;
+  for (let i = 0; i < X.length; i++) total += (forwardPass(net, X[i], P[i]) - Y[i]) ** 2;
+  const l2 = [...net.W1.flat(), ...net.W2].reduce((sum, w) => sum + w * w, 0);
+  return total / X.length + PERSONAL_NET_L2 * l2;
 }
 
 // A single random init of a tiny network trained with plain gradient descent
@@ -989,16 +1000,19 @@ function trainPersonalNet(ratings) {
   const ranges = computeFeatureRanges(ratings);
   const X = ratings.map(r => normalizeFeatures(r, ranges));
   const Y = ratings.map(r => r.rating / 100);
+  const P = ratings.map(r => priorLogit(r.feelsLike));
 
   let best = null, bestLoss = Infinity;
   for (let trial = 0; trial < PERSONAL_NET_RESTARTS; trial++) {
-    const net = trainPersonalNetOnce(X, Y, RATING_FEATURES.length);
-    const loss = trainingLoss(net, X, Y);
+    const net = trainPersonalNetOnce(X, Y, P, RATING_FEATURES.length);
+    const loss = trainingLoss(net, X, Y, P);
     if (loss < bestLoss) { bestLoss = loss; best = net; }
   }
 
   best.ranges = ranges;
   best.trainedOn = ratings.length;
+  best.minRatedTemp = Math.min(...ratings.map(r => r.feelsLike));
+  best.maxRatedTemp = Math.max(...ratings.map(r => r.feelsLike));
   best.trainingLoss = bestLoss;
   return best;
 }
@@ -1009,34 +1023,34 @@ function trainPersonalNet(ratings) {
 function personalPredict(net, conditions) {
   if (!net) return null;
   const x = normalizeFeatures(conditions, net.ranges);
-  const yPred = forwardPass(net, x);
+  const yPred = forwardPass(net, x, priorLogit(conditions.feelsLike));
   return Math.round(Math.max(0, Math.min(100, yPred * 100)));
 }
 
 // Grid search for the temperature the net predicts highest comfort at, holding
-// humidity/wind/rain at fair-weather baseline values — robust to any learned
-// shape (unlike solving for an analytic vertex), and naturally honest when the
-// data only shows a trend rather than a true peak: it'll just land on the
-// search boundary rather than asserting a false precise number.
-const IDEAL_TEMP_SEARCH_MIN = -20;
-const IDEAL_TEMP_SEARCH_MAX = 130;
+// humidity/wind/rain at fair-weather baseline values. Only searches the range of
+// temperatures actually rated: beyond it the answer is extrapolation. A best
+// value within 2°F of either end means the peak hasn't been found yet.
 const FAIR_WEATHER_BASELINE = { humidity: 50, windMph: 5, precipProb: 0, precipIn: 0 };
 
 function findIdealTemp(net) {
   if (!net) return null;
-  let bestTemp = null, bestScore = -1;
-  for (let t = IDEAL_TEMP_SEARCH_MIN; t <= IDEAL_TEMP_SEARCH_MAX; t++) {
+  const lo = Math.round(net.minRatedTemp), hi = Math.round(net.maxRatedTemp);
+  let bestTemp = lo, bestScore = -1;
+  for (let t = lo; t <= hi; t++) {
     const score = personalPredict(net, { feelsLike: t, ...FAIR_WEATHER_BASELINE });
     if (score > bestScore) { bestScore = score; bestTemp = t; }
   }
-  const atBoundary = bestTemp === IDEAL_TEMP_SEARCH_MIN || bestTemp === IDEAL_TEMP_SEARCH_MAX;
-  return { idealTemp: bestTemp, idealScore: bestScore, atBoundary };
+  const edge = lo === hi ? 'only' : bestTemp - lo <= 2 ? 'cold' : hi - bestTemp <= 2 ? 'hot' : null;
+  return { idealTemp: bestTemp, idealScore: bestScore, edge, lo, hi };
 }
 
 function personalVibeLabel(idealResult) {
   if (!idealResult) return null;
-  const { idealTemp, atBoundary } = idealResult;
-  const suffix = atBoundary ? (idealTemp <= 0 ? ' (or colder — not enough data to find your actual peak)' : ' (or hotter — not enough data to find your actual peak)') : '';
+  const { idealTemp, edge, lo, hi } = idealResult;
+  if (edge === 'only') return `All your ratings are near ${lo}°F. Rate some warmer or colder conditions to find your ideal.`;
+  if (edge === 'cold') return `So far you lean cooler. Rate something colder than ${lo}°F to find your limit.`;
+  if (edge === 'hot') return `So far you lean warmer. Rate something hotter than ${hi}°F to find your limit.`;
   let vibe;
   if (idealTemp < 20) vibe = '🥶 Native polar bear — you want it ARCTIC.';
   else if (idealTemp < 40) vibe = '❄️ Serious cold-weather person.';
@@ -1045,7 +1059,7 @@ function personalVibeLabel(idealResult) {
   else if (idealTemp < 80) vibe = '🌤️ You lean warm.';
   else if (idealTemp < 95) vibe = '☀️ Certified heat-lover.';
   else vibe = '🔥 You might actually be part lizard.';
-  return `Ideal feels-like ≈ ${idealTemp}°F (fair weather)${suffix}. ${vibe}`;
+  return `Ideal feels-like ≈ ${idealTemp}°F (fair weather). ${vibe}`;
 }
 
 // Build the worst-case snapshot between two points in time (departure and arrival),

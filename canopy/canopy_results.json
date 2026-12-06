@@ -1,0 +1,11 @@
+{
+  "test_tiles": [
+    "a3",
+    "a4"
+  ],
+  "labels": "lidar-derived",
+  "unet_iou": 0.7557648997642977,
+  "unet_threshold": 0.3,
+  "ndvi_iou": 0.6087702710325776,
+  "ndvi_threshold": 0.15
+}

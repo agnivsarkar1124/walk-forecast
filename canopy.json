@@ -1,0 +1,14 @@
+{
+  "west_m": -2114.792092202515,
+  "north_m": 2449.039999999829,
+  "cell_m": 2.0,
+  "width": 2067,
+  "height": 1949,
+  "height_step_m": 0.25,
+  "origin": {
+    "lat": 30.286,
+    "lon": -97.736
+  },
+  "source": "U-Net canopy prediction from NAIP 2022 imagery; heights from 2021 lidar",
+  "threshold": 0.3
+}

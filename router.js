@@ -30,7 +30,13 @@
     return 1;
   }
 
-  function create(graph, buildings) {
+  // Fraction of direct sun that still reaches the ground under a tree crown.
+  // An assumption, not measured, and the same all year.
+  const TREE_TRANSMISSION = 0.25;
+  const CANOPY_MAX_REACH_M = 150;
+
+  // canopy (optional): { meta: canopy.json, levels: Uint8Array of meta.width*meta.height }
+  function create(graph, buildings, canopy) {
     const grid = new Map();
     let top = 0;
     for (const [h, ring] of buildings) {
@@ -53,6 +59,35 @@
       }
       return hit;
     }
+    // Highest canopy top anywhere, used to bound the ray march.
+    let canopyTop = 0;
+    if (canopy) for (let i = 0; i < canopy.levels.length; i++) if (canopy.levels[i] > canopyTop) canopyTop = canopy.levels[i];
+    const canopyTopM = canopyTop * (canopy ? canopy.meta.height_step_m : 0);
+
+    // Height of the tree canopy at a point, in metres (0 = none).
+    function canopyAt(x, y) {
+      if (!canopy) return 0;
+      const m = canopy.meta;
+      const col = Math.floor((x - m.west_m) / m.cell_m), row = Math.floor((m.north_m - y) / m.cell_m);
+      if (col < 0 || col >= m.width || row < 0 || row >= m.height) return 0;
+      return canopy.levels[row * m.width + col] * m.height_step_m;
+    }
+
+    // How much of the direct sun reaches this point, as [with trees, buildings only].
+    // 0 is fully blocked, 1 is open sky.
+    function sunlight(x, y, s) {
+      if (s.el <= 0) return [0, 0];
+      if (shaded(x, y, s)) return [0, 0];
+      if (!canopy || canopyTopM <= 0) return [1, 1];
+      const t = Math.tan(s.el * RAD);
+      const reach = Math.min(canopyTopM / t, CANOPY_MAX_REACH_M);
+      const dx = Math.sin(s.az * RAD), dy = Math.cos(s.az * RAD), step = canopy.meta.cell_m;
+      for (let d = 0; d <= reach; d += step) {
+        if (canopyAt(x + dx * d, y + dy * d) > d * t) return [TREE_TRANSMISSION, 1];
+      }
+      return [1, 1];
+    }
+
     function shaded(x, y, s) {
       if (s.el <= 0) return true;
       const t = Math.tan(s.el * RAD), reach = Math.min(top / t, 600);
@@ -89,6 +124,18 @@
       e.cross = e.walk ? 0.5 * (roadNodes.has(a) + roadNodes.has(b)) : 0;
     });
 
+    // Share of the grid that has canopy, and its lat/lon box, for the map overlay.
+    let canopyCover = 0, canopyBounds = null;
+    if (canopy) {
+      const m = canopy.meta;
+      for (let i = 0; i < canopy.levels.length; i++) if (canopy.levels[i]) canopyCover++;
+      canopyCover /= canopy.levels.length;
+      canopyBounds = [
+        [LAT + (m.north_m - m.height * m.cell_m) / KY, LON + m.west_m / KX],
+        [LAT + m.north_m / KY, LON + (m.west_m + m.width * m.cell_m) / KX],
+      ];
+    }
+
     function nearest(lat, lon) {
       const [x, y] = xy(lat, lon);
       let best = null, bd = Infinity;
@@ -101,16 +148,22 @@
 
     function route(from, to, when, pref) {
       const s = sun(when), cache = new Map();
-      const shade = i => {
+      // [shade, shade from buildings alone] for one edge
+      const parts = i => {
         if (!cache.has(i)) {
           const e = graph.edges[i], [ax, ay] = pos[e.a], [bx, by] = pos[e.b];
           const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 4));
-          let hits = 0;
-          for (let k = 0; k < n; k++) hits += shaded(ax + (bx-ax)*(k+.5)/n, ay + (by-ay)*(k+.5)/n, s);
-          cache.set(i, e.covered || s.el <= 0 ? 1 : hits / n);
+          let total = 0, built = 0;
+          for (let k = 0; k < n; k++) {
+            const [sun, noTrees] = sunlight(ax + (bx-ax)*(k+.5)/n, ay + (by-ay)*(k+.5)/n, s);
+            total += 1 - sun;
+            built += 1 - noTrees;
+          }
+          cache.set(i, e.covered || s.el <= 0 ? [1, 1] : [total / n, built / n]);
         }
         return cache.get(i);
       };
+      const shade = i => parts(i)[0];
       const heap = [[0, from]], dist = { [from]: 0 }, prev = {}, done = new Set();
       const push = item => {
         let i = heap.push(item) - 1;
@@ -147,11 +200,16 @@
       if (from !== to && !prev[to]) return null;
       const ids = [to], used = [];
       for (let n = to; n !== from; n = prev[n][0]) { used.push(prev[n][1]); ids.push(prev[n][0]); }
-      let meters = 0, shadedM = 0, crossings = 0;
-      for (const i of used) { meters += graph.edges[i].m; shadedM += graph.edges[i].m * shade(i); crossings += graph.edges[i].cross; }
-      return { path: ids.reverse().map(id => graph.nodes[id]), meters, shade: meters ? shadedM / meters : 0, crossings, sun: s };
+      let meters = 0, shadedM = 0, builtM = 0, crossings = 0;
+      for (const i of used) {
+        const e = graph.edges[i], [total, built] = parts(i);
+        meters += e.m; shadedM += e.m * total; builtM += e.m * built; crossings += e.cross;
+      }
+      return { path: ids.reverse().map(id => graph.nodes[id]), meters, crossings, sun: s,
+        shade: meters ? shadedM / meters : 0,
+        buildingShade: meters ? builtM / meters : 0 };
     }
-    return { nearest, route };
+    return { nearest, route, canopyAt, hasCanopy: !!canopy, canopyCover, canopyBounds };
   }
 
   const api = { create, sun, preference };

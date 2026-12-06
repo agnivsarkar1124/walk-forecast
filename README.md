@@ -42,8 +42,10 @@ is an assumption. Routes have only been spot-checked.
   held-out ratings better; below that the curve is used. Both start from a weak
   assumption that very hot and very cold are uncomfortable. An ideal
   temperature is only reported inside the range you have rated. In tests on
-  synthetic ratings, the simpler curve often beat the network when data was
-  scarce. "Clear ratings" starts over.
+  synthetic ratings (`node evaluate_models.js`), mean absolute error across six
+  preference shapes was 13.2 (curve) vs 13.3 (network) with 10 ratings, 9.7 vs
+  8.2 with 20, and 8.5 vs 5.9 with 60, on a 0-100 scale; predicting the average
+  rating scored about 22. "Clear ratings" starts over.
 
 - **University proximity check on Home**: setting your home location now
   requires it to be within ~2 miles of a university campus (checked against

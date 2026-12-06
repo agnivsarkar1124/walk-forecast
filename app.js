@@ -1665,7 +1665,7 @@ function buildWeekSummaryChart(days) {
 }
 // ---------- Real walking-route lookups (OSRM foot profile) ----------
 
-// OSRM's public demo server explicitly caps usage at 1 request/second
+// The FOSSGIS OSRM server (foot profile) caps usage at 1 request/second
 // (see their usage policy). This queue guarantees calls never go out
 // faster than that, regardless of how many legs need routing at once.
 let osrmQueueTail = Promise.resolve();
@@ -1675,7 +1675,7 @@ function queueOsrmRequest(fn) {
   return osrmQueueTail;
 }
 
-const ROUTE_CACHE_KEY = 'walkForecastRouteCache_v1';
+const ROUTE_CACHE_KEY = 'walkForecastRouteCache_v2';
 
 function loadRouteCache() {
   try {
@@ -1727,7 +1727,7 @@ async function getWalkingRoute(lat1, lon1, lat2, lon2) {
 
   try {
     const result = await queueOsrmRequest(async () => {
-      const url = `https://router.project-osrm.org/route/v1/foot/${lon1},${lat1};${lon2},${lat2}?overview=full&geometries=geojson`;
+      const url = `https://routing.openstreetmap.de/routed-foot/route/v1/foot/${lon1},${lat1};${lon2},${lat2}?overview=full&geometries=geojson`;
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 8000);
       let res;

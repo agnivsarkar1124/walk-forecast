@@ -1,41 +1,49 @@
 # Walk Forecast — Campus Schedule Planner
 
-A small local web app. Give it your home location and your class locations/times,
-and it tells you when to leave for each class and what the temperature will feel
-like on the walk, color-coded from dark blue (cold) to dark red (hot), for the
-next 7 days.
+A web app for students that forecasts what each walk to class will feel like,
+learns your personal weather preferences, and suggests campus routes with more
+shade when it is hot or more sun when it is cold.
 
-No build step, no npm install, no API key. It's three plain files: `index.html`,
-`style.css`, `app.js`. Weather comes from the free [Open-Meteo](https://open-meteo.com)
-API, called directly from your browser.
+**Live:** [forecast](https://agnivsarkar1124.github.io/walk-forecast) ·
+[campus comfort routes](https://agnivsarkar1124.github.io/walk-forecast/routes.html)
+
+Plain HTML, CSS and JavaScript with no build step, backend or API key.
+
+## Campus comfort routes (`routes.html`)
+
+Pick a start, destination and departure time to compare a simple route with a
+comfort route (UT Austin, West Campus and nearby neighborhoods).
+
+- **Walkway graph** built from OpenStreetMap by `update_campus_data.py`.
+- **Building shade** computed in the browser: the sun's position at that time,
+  then rays cast against building footprints and heights.
+- **Routing** with Dijkstra's algorithm, weighing distance, sun or shade, and a
+  rough penalty for crossing larger roads.
+- **Temperature** from the Open-Meteo forecast, a 5-year average when there is
+  no forecast, or a value you type.
+- **Personalization:** your ratings shift the temperature at which the router
+  starts preferring shade or sun.
+
+Limits: shade ignores trees and terrain, some building heights are guessed,
+crossing waits are not in walk times, and the temperature-to-preference curve
+is an assumption. Routes have only been spot-checked.
 
 ## Features
 
-- **Personal preference learning (a real, tiny neural net)**: on the **live
-  "This Week" tab only** (not on any climatology/month tab — historical
-  averages aren't something you'd want to train your personal taste
-  against), every leg has a "⭐ Rate this" button. Click it and rate how
-  that *entire weather condition* feels to you, 0 (awful) to 100 (perfect).
-  Once you've rated at least 3 conditions, the app trains a small neural
-  network from scratch, right in the browser (5 inputs — feels-like temp,
-  humidity, wind, chance of rain, rain amount — → 8 hidden tanh units → 1
-  sigmoid output, trained via real backpropagation/gradient descent — no
-  libraries) and starts showing a "You: X" chip on every live-week leg
-  predicting how *you specifically* would rate that exact combination of
-  conditions. Using all five factors (not just temperature) matters: the
-  model can learn that, say, 80°F feels great when dry but miserable at 90%
-  humidity, or that a calm 65°F is great but a 30mph-wind 65°F isn't — a
-  temperature-only model can't represent that at all. Since a single random
-  initialization of a tiny network can land in a bad local minimum, it
-  actually trains 12 independent times from different random starting
-  points and keeps whichever fits your ratings best. A summary banner also
-  appears once you have enough ratings, showing your learned "ideal"
-  feels-like temperature under fair-weather conditions and a one-line read
-  on your weather personality (e.g. "🥶 Native polar bear" if you keep
-  rating heat badly and cold highly). This is genuinely separate from the
-  objective comfort score (which stays NWS-grounded for safety) — think of
-  it as a second opinion that's all about *your* taste, not general safety.
-  "Clear ratings" wipes this and starts the model over.
+- **Personal preference learning, written from scratch**: rate a live-week
+  walk from 0 to 100. After 3 ratings the app predicts how you would rate other
+  conditions from feels-like temperature, humidity, wind, chance of rain and
+  rain amount. Two models are implemented with hand-derived gradients, Adam and
+  L2 regularization, with no ML libraries:
+  - a neural network (5 inputs, 8 tanh units, sigmoid output);
+  - a small curve with a learned temperature peak.
+
+  With 10 or more ratings, 5-fold cross-validation picks whichever predicts
+  held-out ratings better; below that the curve is used. Both start from a weak
+  assumption that very hot and very cold are uncomfortable. An ideal
+  temperature is only reported inside the range you have rated. In tests on
+  synthetic ratings, the simpler curve often beat the network when data was
+  scarce. "Clear ratings" starts over.
 
 - **University proximity check on Home**: setting your home location now
   requires it to be within ~2 miles of a university campus (checked against
@@ -99,19 +107,14 @@ https://agnivsarkar1124.github.io/walk-forecast
 You need a local web server (not just double-clicking the HTML file) so the
 weather fetch works reliably. Pick whichever you have installed:
 
-**Option A — Python (most Macs/Linux have this already)**
 ```bash
-cd campus-walk
+git clone https://github.com/agnivsarkar1124/walk-forecast.git
+cd walk-forecast
 python3 -m http.server 8000
 ```
-Then open **http://localhost:8000** in your browser.
+Then open **http://localhost:8000**.
 
-**Option B — Node**
-```bash
-cd campus-walk
-npx serve .
-```
-It'll print a local URL (usually http://localhost:3000) — open that.
+To refresh the campus map data, run `python3 update_campus_data.py`.
 
 To stop the server, go back to the terminal and press `Ctrl+C`.
 
@@ -171,8 +174,8 @@ To stop the server, go back to the terminal and press `Ctrl+C`.
 
 ## Known limitations (this is a first functional pass)
 
-- Distances are **straight-line** (haversine), not actual walking routes —
-  real sidewalk distance will usually be a bit longer.
+- Forecast-page walking routes come from a free public OSRM server; if it is
+  unavailable, the app falls back to straight-line distance.
 - Weather is now fetched **per unique location** (your home + every distinct
   class building, deduplicated), and each leg uses the origin location's
   forecast for departure and the destination's forecast for arrival — so
@@ -213,10 +216,10 @@ To stop the server, go back to the terminal and press `Ctrl+C`.
   a given month uses the same typical-day profile, since weather doesn't
   care what day it is, only what month/hour it is.
 
-## Where to go next (if you want to keep building)
+## Next steps
 
-- Swap haversine for a real routing API (OSRM) for accurate walk times.
-- Geocode addresses instead of requiring manual lat/lon.
-- Add a "what to wear" suggestion per leg based on the temperature band.
-- Deploy it (e.g. Vercel/Netlify) so you can check it from your phone before
-  leaving the dorm.
+- Tree shade from aerial imagery.
+- Slope, building entrances and better crossing delays.
+- Late-for-class checks and extreme-heat warnings.
+
+Map data © OpenStreetMap contributors (ODbL).
